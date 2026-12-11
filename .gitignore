@@ -1,0 +1,13 @@
+# Build output
+build/
+*.apk
+*.aab
+*.idsig
+*.apks
+
+# Signing material: never commit these
+*.jks
+*.keystore
+*.p12
+keystore-password.txt
+KEYSTORE_BASE64.txt

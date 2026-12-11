@@ -1,0 +1,12 @@
+FONTS=[
+'/usr/share/fonts/opentype/inter/Inter-Bold.otf','/usr/share/fonts/opentype/inter/Inter-ExtraBold.otf','/usr/share/fonts/opentype/inter/Inter-Black.otf',
+'/usr/share/fonts/opentype/inter/InterDisplay-Bold.otf','/usr/share/fonts/opentype/inter/InterDisplay-Black.otf',
+'/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf','/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf',
+'/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf','/usr/share/fonts/truetype/freefont/FreeSansBold.ttf',
+'/usr/share/texmf/fonts/opentype/public/tex-gyre/texgyreheros-bold.otf','/usr/share/texmf/fonts/opentype/public/tex-gyre/texgyreheroscn-bold.otf',
+'/usr/share/texmf/fonts/opentype/public/tex-gyre/texgyreadventor-bold.otf','/usr/share/fonts/truetype/crosextra/Carlito-Bold.ttf',
+'/usr/share/fonts/truetype/google-fonts/Poppins-Bold.ttf','/usr/share/fonts/truetype/google-fonts/Poppins-Medium.ttf',
+'/usr/share/fonts/opentype/tlwg/Loma-Bold.otf','/usr/share/texmf/fonts/opentype/public/lm/lmsans10-bold.otf',
+'/usr/share/texmf/fonts/opentype/public/tex-gyre/texgyreschola-bold.otf',
+]
+TEST=['Poppins-Bold','texgyreadventor','DejaVuSansCondensed','Inter-Black']

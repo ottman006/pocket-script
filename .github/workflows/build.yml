@@ -1,0 +1,109 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BUILD_TOOLS_VERSION: 36.1.0
+  PLATFORM: android-36
+  BUNDLETOOL_VERSION: 1.18.3
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;$PLATFORM" "build-tools;$BUILD_TOOLS_VERSION" > /dev/null
+          echo "ANDROID_BUILD_TOOLS=$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION" >> "$GITHUB_ENV"
+          echo "ANDROID_JAR=$ANDROID_HOME/platforms/$PLATFORM/android.jar" >> "$GITHUB_ENV"
+
+      - name: Bundletool
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/bundletool.jar" \
+            "https://github.com/google/bundletool/releases/download/$BUNDLETOOL_VERSION/bundletool-all-$BUNDLETOOL_VERSION.jar"
+          echo "BUNDLETOOL=$RUNNER_TEMP/bundletool.jar" >> "$GITHUB_ENV"
+
+      # Release tags: the real key from the repo secrets. Everything else: a throwaway key.
+      - name: Signing key (release)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Repo secrets KEYSTORE_BASE64 / KEYSTORE_PASSWORD are missing"; exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          echo "::add-mask::$KEYSTORE_PASSWORD"
+          { echo "KEYSTORE_PASSWORD<<__EOF__"; printf '%s\n' "$KEYSTORE_PASSWORD"; echo "__EOF__"; } >> "$GITHUB_ENV"
+
+      - name: Signing key (test build)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          PW=$(openssl rand -hex 16)
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -alias pocketscript -keyalg RSA -keysize 2048 \
+            -validity 30 -storepass "$PW" -keypass "$PW" -dname "CN=Pocket Script test build" > /dev/null 2>&1
+          echo "KEYSTORE=$RUNNER_TEMP/test.jks" >> "$GITHUB_ENV"
+          echo "::add-mask::$PW"
+          echo "KEYSTORE_PASSWORD=$PW" >> "$GITHUB_ENV"
+
+      - name: Check tag matches versionName
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VER=$(grep -o 'versionName="[^"]*"' AndroidManifest.xml | cut -d'"' -f2)
+          if [ "v$VER" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match versionName $VER"; exit 1
+          fi
+
+      - name: Build
+        run: bash build-release.sh
+
+      - name: Verify signature
+        run: |
+          "$ANDROID_BUILD_TOOLS/apksigner" verify --print-certs PocketScript-*.apk | grep -E "Signer #1 certificate (DN|SHA-256)"
+          jarsigner -verify PocketScript-*.aab | tail -1
+
+      - name: Remove key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/test.jks"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && format('PocketScript-{0}', github.ref_name) || format('PocketScript-test-{0}', github.run_number) }}
+          path: |
+            PocketScript-*.apk
+            PocketScript-*.aab
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PocketScript-${{ github.ref_name }}
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" PocketScript-*.apk PocketScript-*.aab \
+            --repo "$GITHUB_REPOSITORY" --title "Pocket Script ${GITHUB_REF_NAME#v}" --generate-notes
