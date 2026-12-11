@@ -35,14 +35,15 @@ No Google Play Services, Firebase, ML Kit or AndroidX: plain Android framework p
 - `build-release.sh`: builds the signed .apk and .aab without Gradle (aapt2, javac, d8, bundletool).
 
 ## Releases
-Signed builds are on the [Releases](https://github.com/ottman006/pocket-script/releases) page: `PocketScript-<version>.apk` to install directly,
-`PocketScript-<version>.aab` for Google Play.
+Signed APKs are on the [Releases](https://github.com/ottman006/pocket-script/releases) page. The matching
+`PocketScript-<version>.aab` (for Google Play) is not attached to releases; download it from the release build's
+run on the Actions page (kept 30 days; re-run the tag's build to get it again).
 
 GitHub Actions (`.github/workflows/build.yml`):
 - Every push and pull request: test build, signed with a throwaway key (proves it compiles; not for installing
   over a real copy). The APK is attached to the run as an artifact.
 - Pushing a tag `vX.Y.Z` that matches `versionName` in AndroidManifest.xml: release build signed with the real
-  key from the repo secrets `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD`, published as a GitHub Release.
+  key from the repo secrets `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD`; the APK is published on the GitHub Release.
 
 To release: bump `versionCode` and `versionName` in AndroidManifest.xml and commit. Then either publish a
 release on github.com (Releases -> Draft a new release -> new tag `v1.0.2` on `main` -> Publish), or push a tag

@@ -84,8 +84,10 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/test.jks"
 
+      # Both files stay with the run (30 days); only the APK goes on the public release.
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 30
           name: ${{ startsWith(github.ref, 'refs/tags/v') && format('PocketScript-{0}', github.ref_name) || format('PocketScript-test-{0}', github.run_number) }}
           path: |
             PocketScript-*.apk
@@ -108,8 +110,8 @@ jobs:
           # A release made on github.com creates the tag first; add the files to it.
           # A tag pushed with git has no release yet; create one.
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" PocketScript-*.apk PocketScript-*.aab --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$GITHUB_REF_NAME" PocketScript-*.apk --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" PocketScript-*.apk PocketScript-*.aab \
+            gh release create "$GITHUB_REF_NAME" PocketScript-*.apk \
               --repo "$GITHUB_REPOSITORY" --title "Pocket Script ${GITHUB_REF_NAME#v}" --generate-notes
           fi
