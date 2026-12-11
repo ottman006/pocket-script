@@ -21,7 +21,7 @@ Works on Android 6 and newer, including GrapheneOS.
 
 ## Privacy
 
-Your saved scripts stay on your phone. Pocket Script doesn't collect or send anything.
+Your saved scripts stay on your phone. Pocket Script doesn't collect or send anything. [Privacy policy](PRIVACY.md)
 
 ## For developers
 
