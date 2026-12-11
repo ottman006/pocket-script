@@ -44,8 +44,9 @@ GitHub Actions (`.github/workflows/build.yml`):
 - Pushing a tag `vX.Y.Z` that matches `versionName` in AndroidManifest.xml: release build signed with the real
   key from the repo secrets `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD`, published as a GitHub Release.
 
-To release: bump `versionCode` and `versionName` in AndroidManifest.xml, commit, then tag and push
-(`git tag v1.0.2 && git push origin v1.0.2`).
+To release: bump `versionCode` and `versionName` in AndroidManifest.xml and commit. Then either publish a
+release on github.com (Releases -> Draft a new release -> new tag `v1.0.2` on `main` -> Publish), or push a tag
+(`git tag v1.0.2 && git push origin v1.0.2`). The build attaches the signed APK and AAB a few minutes later.
 
 ## Building locally
 See the variables at the top of `build-release.sh`. Sign with the same `pocketscript-release.jks` key

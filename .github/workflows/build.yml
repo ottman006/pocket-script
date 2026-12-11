@@ -105,5 +105,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" PocketScript-*.apk PocketScript-*.aab \
-            --repo "$GITHUB_REPOSITORY" --title "Pocket Script ${GITHUB_REF_NAME#v}" --generate-notes
+          # A release made on github.com creates the tag first; add the files to it.
+          # A tag pushed with git has no release yet; create one.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" PocketScript-*.apk PocketScript-*.aab --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" PocketScript-*.apk PocketScript-*.aab \
+              --repo "$GITHUB_REPOSITORY" --title "Pocket Script ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
