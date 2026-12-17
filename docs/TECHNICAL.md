@@ -3,7 +3,7 @@
 For developers and script authors. The plain-language overview is in the main README.
 
 Android app that turns Google Apps Script web app links (`/exec`) into a full-screen phone app.
-Package `com.ott.pocketscript`, versionCode 11 (1.1.1), minSdk 23 (Android 6), targetSdk 36 (Android 16).
+Package `com.ott.pocketscript`, versionCode 12 (1.1.2), minSdk 23 (Android 6), targetSdk 36 (Android 16).
 No Google Play Services, Firebase, ML Kit or AndroidX: plain Android framework plus open-source ZXing.
 
 ## Layout
