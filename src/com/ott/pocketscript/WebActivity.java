@@ -11,13 +11,9 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.graphics.drawable.GradientDrawable;
-import android.net.ConnectivityManager;
-import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -60,11 +56,7 @@ public class WebActivity extends Activity {
     private FrameLayout root, shell;
     private String key;                 // the saved script's link (startUrl may add ?unit=... etc.)
     private Lock.Gate gate;
-    private boolean loadFailed;
     private AlertDialog dialog;
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private Runnable retryLater;
-    private ConnectivityManager.NetworkCallback netCallback;
     private static final Set<String> iconChecked = new HashSet<String>();
     /** The script on screen right now (for home screen shortcuts), or null. */
     static volatile String showing;
@@ -233,7 +225,6 @@ public class WebActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 topUrl = url;
-                loadFailed = false;
             }
 
             @Override
@@ -249,9 +240,7 @@ public class WebActivity extends Activity {
             @SuppressWarnings("deprecation")
             @Override
             public void onReceivedError(WebView view, int code, String desc, String failingUrl) {
-                loadFailed = true;
                 errorView.setVisibility(View.VISIBLE);
-                watchForSignal();   // reload by itself when the signal comes back
             }
         });
 
@@ -374,44 +363,6 @@ public class WebActivity extends Activity {
 
         @JavascriptInterface
         public String handoff() { return ""; }
-    }
-
-    // ---------- Coming back online ----------
-
-    private void watchForSignal() {
-        if (Build.VERSION.SDK_INT >= 24) {
-            if (netCallback != null) return;
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-            if (cm == null) return;
-            netCallback = new ConnectivityManager.NetworkCallback() {
-                @Override
-                public void onAvailable(Network n) {
-                    handler.postDelayed(new Runnable() {
-                        public void run() { if (loadFailed && !isFinishing()) reload(); }
-                    }, 1200);
-                }
-            };
-            try { cm.registerDefaultNetworkCallback(netCallback); } catch (Exception e) { netCallback = null; }
-        } else {
-            if (retryLater != null) return;
-            retryLater = new Runnable() {
-                public void run() {
-                    if (isFinishing() || !loadFailed) { retryLater = null; return; }
-                    reload();
-                    handler.postDelayed(this, 15000);
-                }
-            };
-            handler.postDelayed(retryLater, 15000);
-        }
-    }
-
-    private void stopWatching() {
-        if (netCallback != null) {
-            try { ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netCallback); }
-            catch (Exception ignored) { }
-            netCallback = null;
-        }
-        if (retryLater != null) { handler.removeCallbacks(retryLater); retryLater = null; }
     }
 
     // ---------- Opened: remember it (shortcuts), fetch its icon once a week if it has none ----------
@@ -548,7 +499,6 @@ public class WebActivity extends Activity {
 
     private void reload() {
         errorView.setVisibility(View.GONE);
-        loadFailed = false;
         web.reload();
     }
 
@@ -674,7 +624,6 @@ public class WebActivity extends Activity {
     protected void onDestroy() {
         if (key != null && key.equals(showing)) showing = null;
         finishFileChooser(null);
-        stopWatching();
         if (dialog != null) dialog.dismiss();
         web.destroy();
         super.onDestroy();

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ott.pocketscript"
-    android:versionCode="10"
+    android:versionCode="11"
     android:versionName="1.1.1">
 
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="36" />
@@ -10,8 +10,6 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- App lock: Android's own fingerprint prompt (the app never sees the fingerprint). -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <!-- Reload a script by itself when the signal comes back. -->
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- "Add to home screen" on Android 6-7 (newer Android asks the home screen directly). -->
     <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" android:maxSdkVersion="25" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />

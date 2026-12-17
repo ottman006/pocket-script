@@ -3,12 +3,12 @@
 For developers and script authors. The plain-language overview is in the main README.
 
 Android app that turns Google Apps Script web app links (`/exec`) into a full-screen phone app.
-Package `com.ott.pocketscript`, versionCode 10 (1.1.1), minSdk 23 (Android 6), targetSdk 36 (Android 16).
+Package `com.ott.pocketscript`, versionCode 11 (1.1.1), minSdk 23 (Android 6), targetSdk 36 (Android 16).
 No Google Play Services, Firebase, ML Kit or AndroidX: plain Android framework plus open-source ZXing.
 
 ## Layout
 - `AndroidManifest.xml`: launcher trampoline, menu, scanner, script screen, capture provider;
-  INTERNET, CAMERA, USE_BIOMETRIC, ACCESS_NETWORK_STATE, INSTALL_SHORTCUT (Android 6-7 only) permissions;
+  INTERNET, CAMERA, USE_BIOMETRIC, INSTALL_SHORTCUT (Android 6-7 only) permissions;
   share (SEND text/plain) intent; IMAGE_CAPTURE package query; backup rules (`res/xml/`): scripts,
   settings and icons only.
 - `src/com/ott/pocketscript/`
@@ -101,10 +101,6 @@ script.google.com / *.googleusercontent.com. Only these methods exist:
   `{"cancel":true,"manual":true}` ("Type it instead").
 - `ready()`, `clearOffline()`, `saveOffline()`, `handoff()`: placeholders left from test builds so pages
   that call them don't break. They do nothing.
-
-## No signal
-The error screen ("Can't reach the script") reloads the script by itself when the network comes back
-(registerDefaultNetworkCallback on 24+, every 15 s on 23).
 
 ## Tag reader (scan mode "tag")
 `TagReader.java` is a line-for-line port of `third_party/tagreader/tagread.js` (pure Java, no OpenCV):
