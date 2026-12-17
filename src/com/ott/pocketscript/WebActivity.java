@@ -2,16 +2,22 @@ package com.ott.pocketscript;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Bitmap;
 import android.graphics.drawable.GradientDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -39,6 +45,9 @@ import android.widget.Toast;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.net.URLEncoder;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Opens one Apps Script web app full-screen. */
 public class WebActivity extends Activity {
@@ -49,7 +58,19 @@ public class WebActivity extends Activity {
     private static final int REQ_CAPTURE_CAMERA = 14;
     private static final int REQ_PAGE_SCAN = 15;
 
-    private FrameLayout root;
+    private FrameLayout root, shell;
+    private String key;                 // the saved script's link (startUrl may add ?unit=... etc.)
+    private Lock.Gate gate;
+    private QuickList quick;
+    private boolean loadFailed;
+    private String handoffOpen = "", handoffSearch = "";   // guarded by bridgeLock
+    private AlertDialog dialog;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private Runnable hideQuickLater, retryLater;
+    private ConnectivityManager.NetworkCallback netCallback;
+    private static final Set<String> iconChecked = new HashSet<String>();
+    /** The script on screen right now (for home screen shortcuts), or null. */
+    static volatile String showing;
     private TextView pullPill;
     private boolean pullCandidate, pulling, pullArmed;
     private float pullStartY;
@@ -70,7 +91,12 @@ public class WebActivity extends Activity {
     private PermissionRequest pendingPermission;
 
     static Intent intentFor(Context c, Scripts.Entry e) {
-        return new Intent(c, WebActivity.class).putExtra("name", e.name).putExtra("url", e.url);
+        return intentFor(c, e, e.url);
+    }
+
+    /** Opens a saved script, loading {@code load} (its link, maybe with ?unit=... added). */
+    static Intent intentFor(Context c, Scripts.Entry e, String load) {
+        return new Intent(c, WebActivity.class).putExtra("name", e.name).putExtra("url", load).putExtra("key", e.url);
     }
 
     private int dp(float v) {
@@ -81,9 +107,17 @@ public class WebActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         startUrl = getIntent().getStringExtra("url");
+        key = getIntent().getStringExtra("key");
+        if (key == null) key = startUrl;
         root = new FrameLayout(this);
         web = new WebView(this);
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
+
+        // The saved copy of the script's list shows instantly while the live page loads.
+        if (state == null) {
+            Offline.Data d = key == null ? null : Offline.load(this, key);
+            if (d != null && !d.rows.isEmpty()) showQuick(d, QuickList.UPDATING);
+        }
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
@@ -102,7 +136,12 @@ public class WebActivity extends Activity {
         pullPill.setElevation(dp(6));
         root.addView(pullPill, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
 
-        setContentView(EdgeToEdge.wrap(this, root, HomeActivity.PRIMARY, Color.WHITE));
+        shell = EdgeToEdge.wrap(this, root, HomeActivity.PRIMARY, Color.WHITE);
+        setContentView(shell);
+        gate = new Lock.Gate(this, shell, new Lock.Gate.Needs() {
+            public boolean now() { return Lock.needed(WebActivity.this, Scripts.find(WebActivity.this, key)); }
+        }, null);
+        noteOpened();
         try { appVersion = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
         catch (Exception ignored) { }
         setupWebView();
@@ -202,6 +241,7 @@ public class WebActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 topUrl = url;
+                loadFailed = false;
             }
 
             @Override
@@ -212,16 +252,44 @@ public class WebActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 progress.setVisibility(View.GONE);
+                if (!loadFailed && quick != null && quick.state() != QuickList.OFFLINE) {
+                    // Scripts that call PocketScript.ready() close the list themselves; give them time.
+                    hideQuickAfter(Offline.usesReady(WebActivity.this, key) ? 12000 : 3000);
+                }
             }
 
             @SuppressWarnings("deprecation")
             @Override
             public void onReceivedError(WebView view, int code, String desc, String failingUrl) {
-                errorView.setVisibility(View.VISIBLE);
+                loadFailed = true;
+                cancelHideQuick();
+                Offline.Data d = Offline.load(WebActivity.this, key);
+                if (d != null && !d.rows.isEmpty()) {
+                    // No signal: the saved copy, read only, instead of an error screen.
+                    errorView.setVisibility(View.GONE);
+                    if (quick == null) showQuick(d, QuickList.OFFLINE);
+                    else quick.setState(QuickList.OFFLINE, null);
+                } else {
+                    errorView.setVisibility(View.VISIBLE);
+                }
+                watchForSignal();
             }
         });
 
         web.setWebChromeClient(new WebChromeClient() {
+            // Scripts saved without a name take the page's title the first time they open.
+            @Override
+            public void onReceivedTitle(WebView view, String title) {
+                Scripts.Entry e = Scripts.find(WebActivity.this, key);
+                if (e == null || !e.autoName) return;
+                String t = Meta.cleanTitle(title);
+                if (t == null) return;
+                e.name = t;
+                e.autoName = false;
+                Scripts.update(WebActivity.this, e);
+                Shortcuts.refreshInBackground(WebActivity.this);
+            }
+
             @Override
             public void onProgressChanged(WebView view, int p) {
                 progress.setVisibility(p < 100 ? View.VISIBLE : View.GONE);
@@ -271,10 +339,10 @@ public class WebActivity extends Activity {
         });
     }
 
-    // ---------- window.PocketScript: live scanner for pages ----------
+    // ---------- window.PocketScript: the bridge for script pages ----------
     // The page runs inside Apps Script's nested sandboxed iframes, where evaluateJavascript can't
     // reach, so results are polled by the page instead of pushed into it.
-    // Only these three methods exist; nothing else (files, network, settings) is exposed.
+    // Only the methods below exist; nothing else (files, network, settings) is exposed.
 
     public final class PageBridge {
         @JavascriptInterface
@@ -314,6 +382,169 @@ public class WebActivity extends Activity {
                 return r;
             }
         }
+
+        /** Keeps a copy of the page's list on the phone for the instant list and offline lookups.
+         *  JSON: {"title":"Units","columns":["Unit","Location"],"rows":[["4521","Row C"]],"open":"unit"} */
+        @JavascriptInterface
+        public boolean saveOffline(String json) {
+            if (!isScriptPage(topUrl) || key == null) return false;
+            return Offline.save(WebActivity.this, key, json);
+        }
+
+        @JavascriptInterface
+        public void clearOffline() {
+            if (!isScriptPage(topUrl) || key == null) return;
+            Offline.clear(WebActivity.this, key);
+        }
+
+        /** The page has drawn its live data: close the instant list now. */
+        @JavascriptInterface
+        public void ready() {
+            if (!isScriptPage(topUrl) || key == null) return;
+            Offline.markUsesReady(WebActivity.this, key);
+            runOnUiThread(new Runnable() { public void run() { hideQuick(); } });
+        }
+
+        /** What the person did in the instant list before the page was ready, once:
+         *  "" or {"search":"452"} or {"open":"4521","search":"452"}. */
+        @JavascriptInterface
+        public String handoff() {
+            synchronized (bridgeLock) {
+                try {
+                    JSONObject o = new JSONObject();
+                    if (!handoffOpen.isEmpty()) o.put("open", handoffOpen);
+                    if (!handoffSearch.isEmpty()) o.put("search", handoffSearch);
+                    handoffOpen = "";
+                    handoffSearch = "";
+                    return o.length() == 0 ? "" : o.toString();
+                } catch (Exception e) {
+                    return "";
+                }
+            }
+        }
+    }
+
+    // ---------- Instant list ----------
+
+    private void showQuick(Offline.Data d, int state) {
+        quick = new QuickList(this, d, new QuickList.Listener() {
+            public void onRowTap(String[] row, String search) { quickRowTapped(row, search); }
+            public void onSearch(String search) { synchronized (bridgeLock) { handoffSearch = search; } }
+            public void onRetry() { reload(); }
+        });
+        quick.setState(state, null);
+        root.addView(quick, 1, new FrameLayout.LayoutParams(-1, -1));   // above the page, below the progress bar
+    }
+
+    private void quickRowTapped(String[] row, String search) {
+        Offline.Data d = quick.data();
+        String first = row.length > 0 ? row[0] : "";
+        if (quick.state() != QuickList.OFFLINE && d.open != null && !first.isEmpty()) {
+            // Open that row in the live page: load the script with ?unit=4521 (or whatever the page asked for).
+            synchronized (bridgeLock) { handoffOpen = first; handoffSearch = search; }
+            quick.setState(QuickList.OPENING, first);
+            try {
+                String u = key + (key.contains("?") ? "&" : "?") + d.open + "=" + URLEncoder.encode(first, "UTF-8");
+                cancelHideQuick();
+                web.loadUrl(u);
+            } catch (Exception ignored) { }
+            return;
+        }
+        // Otherwise show everything saved for that row.
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < row.length; i++) {
+            String h = i < d.columns.length && !d.columns[i].isEmpty() ? d.columns[i] : "";
+            if (row[i].isEmpty()) continue;
+            if (sb.length() > 0) sb.append("\n\n");
+            if (!h.isEmpty()) sb.append(h).append(": ");
+            sb.append(row[i]);
+        }
+        if (dialog != null) dialog.dismiss();
+        dialog = new AlertDialog.Builder(this).setTitle(first).setMessage(sb.toString())
+                .setPositiveButton("OK", null).show();
+    }
+
+    private void hideQuickAfter(long ms) {
+        cancelHideQuick();
+        hideQuickLater = new Runnable() { public void run() { hideQuick(); } };
+        handler.postDelayed(hideQuickLater, ms);
+    }
+
+    private void cancelHideQuick() {
+        if (hideQuickLater != null) handler.removeCallbacks(hideQuickLater);
+        hideQuickLater = null;
+    }
+
+    private void hideQuick() {
+        cancelHideQuick();
+        if (quick == null || loadFailed) return;
+        final QuickList q = quick;
+        quick = null;
+        q.animate().alpha(0f).setDuration(180).withEndAction(new Runnable() {
+            public void run() { root.removeView(q); }
+        }).start();
+    }
+
+    // ---------- Coming back online ----------
+
+    private void watchForSignal() {
+        if (Build.VERSION.SDK_INT >= 24) {
+            if (netCallback != null) return;
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            netCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network n) {
+                    handler.postDelayed(new Runnable() {
+                        public void run() { if (loadFailed && !isFinishing()) reload(); }
+                    }, 1200);
+                }
+            };
+            try { cm.registerDefaultNetworkCallback(netCallback); } catch (Exception e) { netCallback = null; }
+        } else {
+            if (retryLater != null) return;
+            retryLater = new Runnable() {
+                public void run() {
+                    if (isFinishing() || !loadFailed) { retryLater = null; return; }
+                    reload();
+                    handler.postDelayed(this, 15000);
+                }
+            };
+            handler.postDelayed(retryLater, 15000);
+        }
+    }
+
+    private void stopWatching() {
+        if (netCallback != null) {
+            try { ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netCallback); }
+            catch (Exception ignored) { }
+            netCallback = null;
+        }
+        if (retryLater != null) { handler.removeCallbacks(retryLater); retryLater = null; }
+    }
+
+    // ---------- Opened: remember it (shortcuts), fetch its icon once a week if it has none ----------
+
+    private void noteOpened() {
+        final Scripts.Entry e = Scripts.find(this, key);
+        if (e == null) return;
+        e.used = System.currentTimeMillis();
+        Scripts.update(this, e);
+        Shortcuts.refreshInBackground(this);
+        if (Scripts.iconFile(this, e.url).exists() || iconChecked.contains(e.url)) return;
+        iconChecked.add(e.url);
+        final android.content.SharedPreferences meta = getSharedPreferences("meta", MODE_PRIVATE);
+        final String k = Scripts.key(e.url) + ".iconCheck";
+        if (System.currentTimeMillis() - meta.getLong(k, 0) < 7L * 24 * 3600 * 1000) return;
+        meta.edit().putLong(k, System.currentTimeMillis()).apply();
+        final Context app = getApplicationContext();
+        Meta.lookup(this, e.url, new Meta.Callback() {
+            public void done(String title, Bitmap icon) {
+                if (icon == null || Scripts.find(app, e.url) == null) return;
+                Meta.saveIcon(app, e.url, icon);
+                Shortcuts.refreshInBackground(app);
+            }
+        });
     }
 
     private void finishPageScan(String json) {
@@ -364,6 +595,7 @@ public class WebActivity extends Activity {
 
     private void launchPicker() {
         try {
+            Lock.skipNextRelock();
             startActivityForResult(pickerParams.createIntent(), REQ_FILE);
         } catch (Exception e) {
             finishFileChooser(null);
@@ -378,6 +610,7 @@ public class WebActivity extends Activity {
             i.putExtra(MediaStore.EXTRA_OUTPUT, out);
             i.setClipData(ClipData.newRawUri("photo", out));
             i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Lock.skipNextRelock();
             startActivityForResult(i, REQ_CAPTURE);
         } catch (Exception e) {
             finishFileChooser(null); // no camera app, or it refused
@@ -404,6 +637,7 @@ public class WebActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (Lock.onActivityResult(req, res)) return;
         if (req == REQ_PAGE_SCAN) {
             finishPageScan(scanJson(res, data));
         } else if (req == REQ_FILE) {
@@ -423,6 +657,8 @@ public class WebActivity extends Activity {
 
     private void reload() {
         errorView.setVisibility(View.GONE);
+        if (quick != null) quick.setState(QuickList.UPDATING, null);
+        loadFailed = false;
         web.reload();
     }
 
@@ -505,6 +741,7 @@ public class WebActivity extends Activity {
     }
 
     private void goBackOrClose() {
+        if (gate.showing() || quick != null) { finish(); return; }
         if (errorView.getVisibility() != View.VISIBLE && web.canGoBack()) web.goBack();
         else finish();
     }
@@ -532,11 +769,24 @@ public class WebActivity extends Activity {
     protected void onResume() {
         super.onResume();
         web.onResume();
+        showing = key;
+        if (gate.isLockingNow() && dialog != null) dialog.dismiss();
+        gate.check();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        gate.coverIfImmediate();
     }
 
     @Override
     protected void onDestroy() {
+        if (key != null && key.equals(showing)) showing = null;
         finishFileChooser(null);
+        cancelHideQuick();
+        stopWatching();
+        if (dialog != null) dialog.dismiss();
         web.destroy();
         super.onDestroy();
     }

@@ -6,6 +6,8 @@ import android.content.SharedPreferences;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -17,6 +19,9 @@ final class Scripts {
     static final class Entry {
         String name;
         String url;
+        boolean lock;      // "Require fingerprint" (used when the lock is set to selected scripts)
+        boolean autoName;  // name was made up ("Script 2"); replace it with the page title when we learn it
+        long used;         // last time it was opened, for the long-press shortcuts on the app icon
         Entry(String name, String url) { this.name = name; this.url = url; }
     }
 
@@ -52,7 +57,11 @@ final class Scripts {
             JSONArray a = new JSONArray(prefs(c).getString("list", "[]"));
             for (int i = 0; i < a.length(); i++) {
                 JSONObject o = a.getJSONObject(i);
-                out.add(new Entry(o.optString("name", "Script"), o.getString("url")));
+                Entry e = new Entry(o.optString("name", "Script"), o.getString("url"));
+                e.lock = o.optBoolean("lock", false);
+                e.autoName = o.optBoolean("autoName", false);
+                e.used = o.optLong("used", 0);
+                out.add(e);
             }
         } catch (Exception ignored) { }
         return out;
@@ -65,10 +74,29 @@ final class Scripts {
                 JSONObject o = new JSONObject();
                 o.put("name", e.name);
                 o.put("url", e.url);
+                if (e.lock) o.put("lock", true);
+                if (e.autoName) o.put("autoName", true);
+                if (e.used > 0) o.put("used", e.used);
                 a.put(o);
             }
         } catch (Exception ignored) { }
         prefs(c).edit().putString("list", a.toString()).apply();
+    }
+
+    /** Finds a saved script by its link, or null. */
+    static Entry find(Context c, String url) {
+        if (url == null) return null;
+        for (Entry e : load(c)) if (e.url.equals(url)) return e;
+        return null;
+    }
+
+    /** Saves changes made to one entry (matched by link). */
+    static void update(Context c, Entry changed) {
+        List<Entry> list = load(c);
+        int i = indexOf(list, changed.url);
+        if (i < 0) return;
+        list.set(i, changed);
+        save(c, list);
     }
 
     private static final String NONE = "none";
@@ -92,6 +120,40 @@ final class Scripts {
     static int indexOf(List<Entry> list, String url) {
         for (int i = 0; i < list.size(); i++) if (list.get(i).url.equals(url)) return i;
         return -1;
+    }
+
+    // ---------- Files kept per script (icon, offline copy) ----------
+
+    /** Short stable file name for a script link. */
+    static String key(String url) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-1");
+            byte[] h = md.digest(url.getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 10; i++) sb.append(String.format("%02x", h[i]));
+            return sb.toString();
+        } catch (Exception e) {
+            return Integer.toHexString(url.hashCode());
+        }
+    }
+
+    static File iconFile(Context c, String url) {
+        File d = new File(c.getFilesDir(), "icons");
+        d.mkdirs();
+        return new File(d, key(url) + ".png");
+    }
+
+    static File offlineFile(Context c, String url) {
+        File d = new File(c.getFilesDir(), "offline");
+        d.mkdirs();
+        return new File(d, key(url) + ".json");
+    }
+
+    /** Removes everything kept on the phone for a script that was removed. */
+    static void deleteFiles(Context c, String url) {
+        iconFile(c, url).delete();
+        offlineFile(c, url).delete();
+        c.getSharedPreferences("offline", Context.MODE_PRIVATE).edit().remove(key(url)).apply();
     }
 
     private Scripts() { }

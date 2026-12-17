@@ -16,6 +16,10 @@ Get the latest APK from **[Releases](https://github.com/ottman006/pocket-script/
 - **Reload** by pulling down from near the top of the screen
 - **Share** a script by showing its QR code to another phone
 - **Camera** works for photo uploads in your script
+- **Names itself** from the script's title (and icon) when you add a link
+- **App lock** with your fingerprint, for the whole app or just the scripts you pick
+- **Home screen icons** for single scripts, and your recent scripts when you hold the app icon
+- **Instant list:** scripts that support it show their list the moment you open them, even with no signal
 
 Works on Android 6 and newer, including GrapheneOS.
 

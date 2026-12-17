@@ -3,12 +3,14 @@
 For developers and script authors. The plain-language overview is in the main README.
 
 Android app that turns Google Apps Script web app links (`/exec`) into a full-screen phone app.
-Package `com.ott.pocketscript`, versionCode 7, minSdk 23 (Android 6), targetSdk 36 (Android 16).
+Package `com.ott.pocketscript`, versionCode 8 (1.1.0), minSdk 23 (Android 6), targetSdk 36 (Android 16).
 No Google Play Services, Firebase, ML Kit or AndroidX: plain Android framework plus open-source ZXing.
 
 ## Layout
 - `AndroidManifest.xml`: launcher trampoline, menu, scanner, script screen, capture provider;
-  INTERNET + CAMERA permissions; share (SEND text/plain) intent; IMAGE_CAPTURE package query.
+  INTERNET, CAMERA, USE_BIOMETRIC, ACCESS_NETWORK_STATE, INSTALL_SHORTCUT (Android 6-7 only) permissions;
+  share (SEND text/plain) intent; IMAGE_CAPTURE package query; backup rules (`res/xml/`) that leave the
+  offline lists (`files/offline/`) out of phone backups and transfers.
 - `src/com/ott/pocketscript/`
   - `MainActivity.java`: the launcher icon only. Invisible (Theme.NoDisplay, own task, no history,
     excluded from recents). On every icon tap it looks at the app's task: none -> menu + starred script;
@@ -26,8 +28,31 @@ No Google Play Services, Firebase, ML Kit or AndroidX: plain Android framework p
   - `CaptureProvider.java`: minimal non-exported ContentProvider (stand-in for AndroidX FileProvider)
     serving `cache/capture/photo-<time>.jpg` to the camera app (write) and the WebView (upload).
   - `TagReader.java`: tag digit reader (port of tagread.js) + NV21 frame -> upright RGB.
-  - `Scripts.java`: saved scripts (SharedPreferences JSON), startup script, `/exec` link validation.
+  - `Scripts.java`: saved scripts (SharedPreferences JSON: name, url, lock, autoName, used), startup script,
+    `/exec` link validation, per-script file names (`key` = first 10 bytes of SHA-1 of the link).
   - `EdgeToEdge.java`: edge-to-edge on all versions; navy behind status bar, pads for bars, cutouts, keyboard.
+  - `App.java`: Application; activity lifecycle callbacks feed the lock (foreground/background) and
+    apply "hide in recent apps".
+  - `Lock.java`: app lock. Settings (SharedPreferences `security`): mode Off / Whole app / Selected scripts,
+    relock after 0/60/300/900 s in the background, allow PIN backup (choosable on Android 10+ with a
+    fingerprint enrolled; always on otherwise), hide in recents (Android 13+: setRecentsScreenshotEnabled,
+    screenshots still work; older: FLAG_SECURE). Prompt: BiometricPrompt (BIOMETRIC_WEAK | DEVICE_CREDENTIAL
+    on 30+, setDeviceCredentialAllowed on 29, "Use PIN" button -> lock-screen check on 28),
+    KeyguardManager.createConfirmDeviceCredentialIntent on 23-27. One unlock covers the whole app until
+    the relock time passes in the background; a new process always starts locked. `Lock.Gate` covers a
+    screen (HomeActivity in Whole-app mode, WebActivity for locked scripts) until unlocked. Changing any lock
+    setting, or a script's "Require fingerprint", needs an unlock first. Camera/file-picker trips
+    started by a page don't count as leaving the app.
+  - `Meta.java`: when a link is added, loads it once (HttpURLConnection, WebView cookies and user agent,
+    redirects followed by hand, only script.google.com / *.googleusercontent.com, never accounts.google.com)
+    and reads `<title>` (setTitle) and `<link rel=icon>` (setFaviconUrl). Google's generic icons
+    (gstatic.com etc.) are skipped. Scripts saved with no name take the page title the first time they open
+    (onReceivedTitle). Scripts with no icon re-check at most once a week. Icons: `files/icons/<key>.png`.
+  - `Shortcuts.java`: pinned shortcuts (requestPinShortcut on 26+, INSTALL_SHORTCUT broadcast on 23-25)
+    and dynamic shortcuts (4 most recently opened, 25+). All open MainActivity with action
+    `com.ott.pocketscript.OPEN` and extra `open` = script link, so the lock applies. Renames/icons update
+    pinned shortcuts; removed scripts disable theirs. Icon: the script's icon on white, or a colored letter tile.
+  - `Offline.java`, `QuickList.java`: the instant list (see below).
 - `res/`: strings, themes/colors, launcher icons, `raw/tagnet.bin` (tag reader weights). `make_icon.py` redraws the icons (Pillow).
 - `third_party/tagreader/`: original tagread.js, model.json and the Python training scripts (reference).
 - `tools/make_tagnet.py`: model.json -> res/raw/tagnet.bin.
@@ -62,11 +87,12 @@ archive on purpose.
 - Without `capture`: the normal file picker, as before.
 - The page's callback is always answered exactly once (also if the screen is closed).
 
-## window.PocketScript (page scanner bridge)
+## window.PocketScript (bridge for script pages)
 Added with `addJavascriptInterface` before the first load, so it exists in every frame, including
 Apps Script's nested sandboxed iframes. Results are polled because evaluateJavascript only reaches
-the top frame. Only these methods exist:
-- `version()` -> app versionName, e.g. "1.0.1"
+the top frame. Every method does nothing (or returns false/"") unless the top page is https on
+script.google.com / *.googleusercontent.com. Only these methods exist:
+- `version()` -> app versionName, e.g. "1.1.0"
 - `scan(mode)` -> true if the scan screen opened. False if a scan is already running, the mode is not
   supported, or the top page is not https on script.google.com / *.googleusercontent.com.
   Modes: `"qr"` (any QR code, accepted on the first read; QR has its own checksum) and `"tag"`
@@ -74,6 +100,26 @@ the top frame. Only these methods exist:
 - `poll()` -> "" until done, then one JSON string (reading clears it):
   `{"kind":"qr","text":"..."}`, `{"kind":"tag","text":"3214"}`, `{"cancel":true}`, or
   `{"cancel":true,"manual":true}` ("Type it instead").
+- `saveOffline(json)` (1.1.0+) -> true if saved. Keeps a copy of the page's list for the instant list and
+  offline lookups. Format:
+  `{"title":"Units","columns":["Unit","Location","Status"],"rows":[["4521","Row C","Ready"],...],"open":"unit"}`
+  Cells are turned into text (max 300 chars), max 8 columns, 10,000 rows, 2 MB. `title` is used in
+  "Search units" / "312 units". `open` (optional, letters/digits/_): tapping a row while the page loads
+  opens `<script link>?unit=<first column>`. Without `open`, tapping a row shows all its columns.
+  Call it again whenever the list changes; each call replaces the copy.
+- `clearOffline()` (1.1.0+): deletes the copy (e.g. when someone signs out of the script).
+- `ready()` (1.1.0+): the page has drawn its live data; the instant list closes right away. Scripts that
+  have called it get up to 12 s after the page loads before the list closes by itself; others get 3 s.
+- `handoff()` (1.1.0+) -> "" or JSON, once: what the person did in the instant list before the page was
+  ready, e.g. `{"search":"452"}` or `{"open":"4521","search":"452"}`.
+
+## Instant list and offline
+If a script has saved a copy (saveOffline), opening it shows the copy immediately in a native list
+(search, scroll, tap) with "Updating… (saved 2:15 PM)" while the WebView loads underneath, then fades
+to the live page (ready(), or the timeouts above). If the page can't load (no signal), the copy stays up as
+"Offline · read only · Last updated …" with Try again, instead of the error screen, and the page reloads
+by itself when the network comes back (registerDefaultNetworkCallback on 24+, every 15 s on 23).
+The copy is stored in `files/offline/<key>.json` (private, excluded from backups) and deleted with the script.
 
 ## Tag reader (scan mode "tag")
 `TagReader.java` is a line-for-line port of `third_party/tagreader/tagread.js` (pure Java, no OpenCV):

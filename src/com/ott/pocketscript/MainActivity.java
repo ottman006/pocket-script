@@ -5,6 +5,7 @@ import android.app.ActivityManager;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.os.Bundle;
+import android.widget.Toast;
 
 import java.util.List;
 
@@ -18,6 +19,9 @@ import java.util.List;
  *  - App in the background showing a script or the scanner: just bring it forward as it was.
  *
  * The menu itself never auto-opens anything, so Back from a script always shows the menu.
+ *
+ * Home screen shortcuts for single scripts come through here too (extra "open"): same task
+ * handling, but that script is opened instead of the starred one. The lock applies either way.
  */
 public class MainActivity extends Activity {
 
@@ -35,6 +39,15 @@ public class MainActivity extends Activity {
 
     private void route() {
         Scripts.Entry start = Scripts.startup(this, Scripts.load(this));
+        String wanted = getIntent() == null ? null : getIntent().getStringExtra(Shortcuts.EXTRA_OPEN);
+        boolean fromShortcut = wanted != null;
+        if (fromShortcut) {
+            start = Scripts.find(this, wanted);
+            if (start == null) {
+                Toast.makeText(this, "That script isn't in Pocket Script anymore", Toast.LENGTH_LONG).show();
+                Shortcuts.refreshInBackground(this);
+            }
+        }
 
         // Find the app's main task (the one whose root is the menu) and what is on top of it.
         boolean haveTask = false;
@@ -65,8 +78,15 @@ public class MainActivity extends Activity {
         }
 
         boolean onMenu = top == null || HomeActivity.class.getName().equals(top.getClassName());
+        boolean onWeb = top != null && WebActivity.class.getName().equals(top.getClassName());
         // Starting the menu with NEW_TASK only brings its task forward (it is the task's root).
         startActivity(home);
+        if (fromShortcut) {
+            // A shortcut opens its script, unless that script is already the one on screen.
+            if (start != null && !(onWeb && start.url.equals(WebActivity.showing)))
+                startActivity(WebActivity.intentFor(this, start).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return;
+        }
         // On the menu: put the starred script on top. NEW_TASK + same task affinity adds it to that task.
         if (onMenu && start != null)
             startActivity(WebActivity.intentFor(this, start).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));

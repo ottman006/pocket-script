@@ -10,7 +10,10 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -19,11 +22,15 @@ import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -41,15 +48,26 @@ public class HomeActivity extends Activity {
     static final int REQ_SCAN = 1;
     static final int PRIMARY = 0xFF1E3A5F;
     static final int ACCENT = 0xFFF59E0B;
+    static final String PRIVACY_URL = "https://github.com/ottman006/pocket-script/blob/main/PRIVACY.md";
+    static final String SOURCE_URL = "https://github.com/ottman006/pocket-script";
 
     private List<Scripts.Entry> scripts;
     private FrameLayout root;
+    private Lock.Gate gate;
+    private AlertDialog dialog;          // the dialog on screen, closed if the app locks
+    private String pendingShare;         // a shared link that arrived while locked
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         root = new FrameLayout(this);
-        setContentView(EdgeToEdge.wrap(this, root, PRIMARY, 0xFFF5F7FA));
+        FrameLayout shell = EdgeToEdge.wrap(this, root, PRIMARY, 0xFFF5F7FA);
+        setContentView(shell);
+        gate = new Lock.Gate(this, shell, new Lock.Gate.Needs() {
+            public boolean now() { return Lock.needed(HomeActivity.this, null); }
+        }, new Lock.Gate.Unlocked() {
+            public void run() { takePendingShare(); }
+        });
         // The starred script is opened by the launcher entry (MainActivity), never from here,
         // so Back from a script always lands on this menu without reopening anything.
         if (state == null) handleShare(getIntent());
@@ -65,14 +83,44 @@ public class HomeActivity extends Activity {
     protected void onResume() {
         super.onResume();
         render();
+        if (gate.isLockingNow() && dialog != null) dialog.dismiss();
+        gate.check();
+        if (!gate.showing()) takePendingShare();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        gate.coverIfImmediate();
     }
 
     private boolean handleShare(Intent intent) {
         if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return false;
         String text = intent.getStringExtra(Intent.EXTRA_TEXT);
         intent.setAction(Intent.ACTION_MAIN);
-        offerLink(text, true);
+        pendingShare = text == null ? "" : text;
+        if (!gate.isLockingNow()) takePendingShare();
         return true;
+    }
+
+    private void takePendingShare() {
+        if (pendingShare == null) return;
+        String t = pendingShare;
+        pendingShare = null;
+        offerLink(t, true);
+    }
+
+    private AlertDialog show(AlertDialog.Builder b) {
+        if (dialog != null && dialog.isShowing()) dialog.dismiss();
+        dialog = b.show();
+        return dialog;
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        if (gate.showing()) moveTaskToBack(true);
+        else super.onBackPressed();
     }
 
     // ---------- UI ----------
@@ -145,16 +193,40 @@ public class HomeActivity extends Activity {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.topMargin = dp(8);
             col.addView(paste, lp);
+            Button settings = bigButton("Settings & privacy", false);
+            settings.setTextSize(14);
+            settings.setTextColor(0xFF718096);
+            settings.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { showSettings(); }
+            });
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
+            sp.topMargin = dp(24);
+            col.addView(settings, sp);
             return;
         }
 
-        TextView appBar = new TextView(this);
-        appBar.setText("Pocket Script");
-        appBar.setTextSize(20);
-        appBar.setTypeface(Typeface.DEFAULT_BOLD);
-        appBar.setTextColor(Color.WHITE);
+        LinearLayout appBar = new LinearLayout(this);
+        appBar.setOrientation(LinearLayout.HORIZONTAL);
+        appBar.setGravity(Gravity.CENTER_VERTICAL);
         appBar.setBackgroundColor(PRIMARY);
-        appBar.setPadding(dp(20), dp(14), dp(20), dp(14));
+        TextView appTitle = new TextView(this);
+        appTitle.setText("Pocket Script");
+        appTitle.setTextSize(20);
+        appTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        appTitle.setTextColor(Color.WHITE);
+        appTitle.setPadding(dp(20), dp(14), dp(8), dp(14));
+        appBar.addView(appTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView gear = new TextView(this);
+        gear.setText("\u2699");
+        gear.setTextSize(24);
+        gear.setTextColor(Color.WHITE);
+        gear.setGravity(Gravity.CENTER);
+        gear.setContentDescription("Settings");
+        gear.setPadding(dp(18), dp(8), dp(18), dp(8));
+        gear.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showSettings(); }
+        });
+        appBar.addView(gear, new LinearLayout.LayoutParams(-2, -1));
         col.addView(appBar);
 
         TextView header = new TextView(this);
@@ -172,22 +244,33 @@ public class HomeActivity extends Activity {
             public Object getItem(int i) { return scripts.get(i); }
             public long getItemId(int i) { return i; }
             public View getView(int i, View v, ViewGroup parent) {
+                Scripts.Entry e = scripts.get(i);
                 Scripts.Entry start = Scripts.startup(HomeActivity.this, scripts);
-                boolean isStart = start != null && start.url.equals(scripts.get(i).url);
+                boolean isStart = start != null && start.url.equals(e.url);
+                boolean locked = Lock.mode(HomeActivity.this) == Lock.SELECTED && e.lock;
                 LinearLayout row = new LinearLayout(HomeActivity.this);
-                row.setOrientation(LinearLayout.VERTICAL);
-                row.setPadding(dp(20), dp(16), dp(20), dp(16));
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(16), dp(12), dp(20), dp(12));
                 row.setBackgroundColor(Color.WHITE);
+                ImageView pic = new ImageView(HomeActivity.this);
+                pic.setImageBitmap(Shortcuts.picture(HomeActivity.this, e, dp(44), false));
+                LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(dp(44), dp(44));
+                pp.rightMargin = dp(16);
+                row.addView(pic, pp);
+                LinearLayout texts = new LinearLayout(HomeActivity.this);
+                texts.setOrientation(LinearLayout.VERTICAL);
                 TextView n = new TextView(HomeActivity.this);
-                n.setText(isStart ? "\u2605 " + scripts.get(i).name : scripts.get(i).name);
+                n.setText((isStart ? "\u2605 " : "") + e.name + (locked ? "  \uD83D\uDD12" : ""));
                 n.setTextSize(18);
                 n.setTextColor(0xFF1A202C);
                 TextView u = new TextView(HomeActivity.this);
                 u.setText(isStart ? "Opens on launch \u00b7 Hold for options" : "Hold for options");
                 u.setTextSize(13);
                 u.setTextColor(0xFF718096);
-                row.addView(n);
-                row.addView(u);
+                texts.addView(n);
+                texts.addView(u);
+                row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
                 return row;
             }
         });
@@ -223,6 +306,7 @@ public class HomeActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (Lock.onActivityResult(req, res)) return;
         if (req != REQ_SCAN) return;
         if (res == RESULT_OK && data != null) {
             offerLink(data.getStringExtra("url"), false);
@@ -253,15 +337,14 @@ public class HomeActivity extends Activity {
         wrap.setPadding(dp(20), dp(8), dp(20), 0);
         wrap.addView(input);
 
-        new AlertDialog.Builder(this)
+        show(new AlertDialog.Builder(this)
                 .setTitle("Paste your Apps Script link")
                 .setMessage("Use the web app link from Deploy → Manage deployments. It ends in /exec.")
                 .setView(wrap)
                 .setPositiveButton("Add", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) { offerLink(input.getText().toString(), false); }
                 })
-                .setNegativeButton("Cancel", null)
-                .show();
+                .setNegativeButton("Cancel", null));
     }
 
     /** Validates a link, then asks for a name and saves it. */
@@ -286,21 +369,50 @@ public class HomeActivity extends Activity {
         }
 
         final EditText name = new EditText(this);
-        name.setHint("For example: Unit Tracker, Inventory, Schedule");
+        name.setHint("Looking up the name\u2026");
         name.setSingleLine(true);
         name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         FrameLayout wrap = new FrameLayout(this);
         wrap.setPadding(dp(20), dp(8), dp(20), 0);
         wrap.addView(name);
 
-        new AlertDialog.Builder(this)
+        // Fill in the name (and grab the icon) from the script's page while the box is open.
+        final Bitmap[] icon = {null};
+        final boolean[] saved = {false};
+        final Context app = getApplicationContext();
+        Meta.lookup(this, url, new Meta.Callback() {
+            public void done(String title, Bitmap ic) {
+                icon[0] = ic;
+                if (saved[0]) {
+                    // Already saved: keep the icon if the script is still there.
+                    if (ic != null && Scripts.find(app, url) != null) {
+                        Meta.saveIcon(app, url, ic);
+                        Shortcuts.refreshInBackground(app);
+                        if (!isFinishing()) render();
+                    }
+                    return;
+                }
+                name.setHint("For example: Unit Tracker, Inventory, Schedule");
+                if (title != null && name.getText().length() == 0) {
+                    name.setText(title);
+                    name.setSelection(0, title.length());
+                }
+            }
+        });
+
+        show(new AlertDialog.Builder(this)
                 .setTitle("Name this script")
                 .setView(wrap)
                 .setPositiveButton("Save", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
+                        saved[0] = true;
                         String n = name.getText().toString().trim();
-                        if (n.isEmpty()) n = "Script " + (list.size() + 1);
                         Scripts.Entry e = new Scripts.Entry(n, url);
+                        if (n.isEmpty()) {
+                            e.name = "Script " + (list.size() + 1);
+                            e.autoName = true;   // replaced by the page's title when it opens
+                        }
+                        if (icon[0] != null) Meta.saveIcon(HomeActivity.this, url, icon[0]);
                         // Keep the current startup script (including an automatic single one) when adding more.
                         Scripts.Entry current = Scripts.startup(HomeActivity.this, list);
                         if (current != null) Scripts.setStartup(HomeActivity.this, current.url);
@@ -310,37 +422,61 @@ public class HomeActivity extends Activity {
                         open(e);
                     }
                 })
-                .setNegativeButton("Cancel", null)
-                .show();
+                .setNegativeButton("Cancel", null));
     }
 
     private void showOptions(final int index) {
         final Scripts.Entry e = scripts.get(index);
         Scripts.Entry start = Scripts.startup(this, scripts);
         final boolean isStart = start != null && start.url.equals(e.url);
-        String[] items = {isStart ? "Stop opening on launch" : "Open on launch",
-                "Show QR code to share", "Rename", "Copy link", "Remove"};
-        new AlertDialog.Builder(this)
+        final boolean perScript = Lock.mode(this) == Lock.SELECTED;
+        final List<String> items = new java.util.ArrayList<String>();
+        items.add(isStart ? "Stop opening on launch" : "Open on launch");
+        items.add("Add to home screen");
+        if (perScript) items.add(e.lock ? "Stop requiring fingerprint" : "Require fingerprint");
+        items.add("Show QR code to share");
+        items.add("Rename");
+        items.add("Copy link");
+        items.add("Remove");
+        show(new AlertDialog.Builder(this)
                 .setTitle(e.name)
-                .setItems(items, new DialogInterface.OnClickListener() {
+                .setItems(items.toArray(new String[0]), new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int which) {
-                        if (which == 0) {
+                        String pick = items.get(which);
+                        if (pick.endsWith("on launch")) {
                             Scripts.setStartup(HomeActivity.this, isStart ? null : e.url);
                             Toast.makeText(HomeActivity.this, isStart
                                     ? "Pocket Script will open to your list"
                                     : e.name + " will open when you launch Pocket Script", Toast.LENGTH_SHORT).show();
                             render();
-                        }
-                        else if (which == 1) showQr(e);
-                        else if (which == 2) rename(index);
-                        else if (which == 3) {
+                        } else if (pick.equals("Add to home screen")) {
+                            String msg = Shortcuts.pin(HomeActivity.this, e);
+                            if (msg != null) Toast.makeText(HomeActivity.this, msg, Toast.LENGTH_LONG).show();
+                        } else if (pick.endsWith("fingerprint")) {
+                            toggleScriptLock(e);
+                        } else if (pick.startsWith("Show QR")) showQr(e);
+                        else if (pick.equals("Rename")) rename(index);
+                        else if (pick.equals("Copy link")) {
                             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                             cm.setPrimaryClip(ClipData.newPlainText(e.name, e.url));
                             Toast.makeText(HomeActivity.this, "Link copied", Toast.LENGTH_SHORT).show();
                         } else confirmRemove(index);
                     }
-                })
-                .show();
+                }));
+    }
+
+    /** Turning a script's lock on or off always needs the owner. */
+    private void toggleScriptLock(final Scripts.Entry e) {
+        Lock.authenticate(this, e.lock ? "Confirm to stop locking " + e.name : "Confirm to lock " + e.name, new Lock.Callback() {
+            public void done(boolean ok) {
+                if (!ok) return;
+                e.lock = !e.lock;
+                Scripts.update(HomeActivity.this, e);
+                Toast.makeText(HomeActivity.this, e.lock ? e.name + " now needs your fingerprint"
+                        : e.name + " no longer needs your fingerprint", Toast.LENGTH_SHORT).show();
+                render();
+            }
+        });
     }
 
     private void rename(final int index) {
@@ -351,7 +487,7 @@ public class HomeActivity extends Activity {
         FrameLayout wrap = new FrameLayout(this);
         wrap.setPadding(dp(20), dp(8), dp(20), 0);
         wrap.addView(name);
-        new AlertDialog.Builder(this)
+        show(new AlertDialog.Builder(this)
                 .setTitle("Rename")
                 .setView(wrap)
                 .setPositiveButton("Save", new DialogInterface.OnClickListener() {
@@ -359,27 +495,30 @@ public class HomeActivity extends Activity {
                         String n = name.getText().toString().trim();
                         if (n.isEmpty()) return;
                         scripts.get(index).name = n;
+                        scripts.get(index).autoName = false;
                         Scripts.save(HomeActivity.this, scripts);
+                        Shortcuts.refreshInBackground(HomeActivity.this);
                         render();
                     }
                 })
-                .setNegativeButton("Cancel", null)
-                .show();
+                .setNegativeButton("Cancel", null));
     }
 
     private void confirmRemove(final int index) {
-        new AlertDialog.Builder(this)
+        show(new AlertDialog.Builder(this)
                 .setTitle("Remove " + scripts.get(index).name + "?")
-                .setMessage("This only removes it from this phone. The script itself isn't touched.")
+                .setMessage("This only removes it from this phone, along with its saved list and icon. "
+                        + "The script itself isn't touched.")
                 .setPositiveButton("Remove", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
-                        scripts.remove(index);
+                        Scripts.Entry gone = scripts.remove(index);
                         Scripts.save(HomeActivity.this, scripts);
+                        Scripts.deleteFiles(HomeActivity.this, gone.url);
+                        Shortcuts.refreshInBackground(HomeActivity.this);
                         render();
                     }
                 })
-                .setNegativeButton("Cancel", null)
-                .show();
+                .setNegativeButton("Cancel", null));
     }
 
     /** Shows the script's link as a QR code so a coworker can scan it straight off this screen. */
@@ -398,18 +537,173 @@ public class HomeActivity extends Activity {
             ImageView iv = new ImageView(this);
             iv.setImageBitmap(bmp);
             iv.setPadding(dp(16), dp(16), dp(16), dp(16));
-            new AlertDialog.Builder(this)
+            show(new AlertDialog.Builder(this)
                     .setTitle(e.name)
                     .setMessage("Scan this with Pocket Script on another phone to add this script.")
                     .setView(iv)
-                    .setPositiveButton("Done", null)
-                    .show();
+                    .setPositiveButton("Done", null));
         } catch (Exception ex) {
             Toast.makeText(this, "Couldn't make the QR code", Toast.LENGTH_SHORT).show();
         }
     }
 
     private void alert(String title, String msg) {
-        new AlertDialog.Builder(this).setTitle(title).setMessage(msg).setPositiveButton("OK", null).show();
+        show(new AlertDialog.Builder(this).setTitle(title).setMessage(msg).setPositiveButton("OK", null));
+    }
+
+    // ---------- Settings ----------
+
+    private void showSettings() {
+        int m = Lock.mode(this);
+        String lockState = m == Lock.APP ? "On for the whole app" : m == Lock.SELECTED ? "On for selected scripts" : "Off";
+        final String[] items = {"App lock  (" + lockState + ")", "Privacy policy", "About Pocket Script"};
+        show(new AlertDialog.Builder(this)
+                .setTitle("Settings")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int which) {
+                        if (which == 0) openLockSettings();
+                        else if (which == 1) openLink(PRIVACY_URL);
+                        else showAbout();
+                    }
+                }));
+    }
+
+    private void openLink(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            Toast.makeText(this, "No app can open " + url, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void showAbout() {
+        String ver = "";
+        try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }
+        show(new AlertDialog.Builder(this)
+                .setTitle("Pocket Script " + ver)
+                .setMessage("Turns Google Apps Script web apps into apps on your phone.\n\n"
+                        + "\u00a9 2026 Alan Ott Jr\n"
+                        + "Free and open source (GPL-3.0). Uses ZXing (Apache 2.0) for QR codes.\n\n"
+                        + "Pocket Script doesn't collect or send anything about you.")
+                .setPositiveButton("OK", null)
+                .setNeutralButton("Source code", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) { openLink(SOURCE_URL); }
+                }));
+    }
+
+    /** Changing the lock (on, off, or anything else) needs the owner first. */
+    private void openLockSettings() {
+        if (!Lock.deviceSecure(this)) {
+            show(new AlertDialog.Builder(this)
+                    .setTitle("Set up a screen lock first")
+                    .setMessage("App lock uses your phone's fingerprint and screen lock. Add a PIN, pattern or "
+                            + "password (and a fingerprint if your phone has a sensor) in your phone's settings, then come back.")
+                    .setPositiveButton("Open phone settings", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) {
+                            try { startActivity(new Intent(Settings.ACTION_SECURITY_SETTINGS)); }
+                            catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+                        }
+                    })
+                    .setNegativeButton("Not now", null));
+            return;
+        }
+        Lock.authenticate(this, "Confirm it's you to change the app lock", new Lock.Callback() {
+            public void done(boolean ok) { if (ok) showLockSettings(); }
+        });
+    }
+
+    private TextView label(String t) {
+        TextView v = new TextView(this);
+        v.setText(t);
+        v.setTextSize(14);
+        v.setTypeface(Typeface.DEFAULT_BOLD);
+        v.setTextColor(PRIMARY);
+        v.setPadding(0, dp(16), 0, dp(4));
+        return v;
+    }
+
+    private TextView note(String t) {
+        TextView v = new TextView(this);
+        v.setText(t);
+        v.setTextSize(13);
+        v.setTextColor(0xFF718096);
+        v.setPadding(dp(4), dp(2), 0, dp(4));
+        return v;
+    }
+
+    private RadioGroup radios(String[] labels, int checked) {
+        RadioGroup g = new RadioGroup(this);
+        for (int i = 0; i < labels.length; i++) {
+            RadioButton b = new RadioButton(this);
+            b.setText(labels[i]);
+            b.setTextSize(16);
+            b.setId(1000 + i);
+            g.addView(b);
+        }
+        g.check(1000 + checked);
+        return g;
+    }
+
+    private void showLockSettings() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(24), dp(4), dp(24), dp(8));
+
+        col.addView(label("Lock"));
+        final RadioGroup mode = radios(new String[]{"Off", "Whole app", "Only selected scripts"}, Lock.mode(this));
+        col.addView(mode);
+        col.addView(note("Selected scripts: hold a script in your list and pick \"Require fingerprint\"."));
+
+        col.addView(label("Lock again"));
+        int relock = 1;
+        for (int i = 0; i < Lock.RELOCK_SECONDS.length; i++) if (Lock.RELOCK_SECONDS[i] == Lock.relockSeconds(this)) relock = i;
+        final RadioGroup again = radios(Lock.RELOCK_LABELS, relock);
+        col.addView(again);
+        col.addView(note("Counts from when you leave the app."));
+
+        col.addView(label("Backup"));
+        final CheckBox cred = new CheckBox(this);
+        cred.setText("Allow PIN, pattern or password if my fingerprint doesn't work");
+        cred.setTextSize(15);
+        if (Lock.canChooseFingerprintOnly(this)) {
+            cred.setChecked(Lock.allowCredential(this));
+            col.addView(cred);
+        } else {
+            cred.setChecked(true);
+            col.addView(note("Your phone's PIN, pattern or password always works as a backup on this phone."));
+        }
+
+        col.addView(label("Privacy"));
+        final CheckBox hide = new CheckBox(this);
+        hide.setText("Hide Pocket Script in recent apps");
+        hide.setTextSize(15);
+        hide.setChecked(Lock.hideInRecents(this));
+        col.addView(hide);
+        col.addView(note(Build.VERSION.SDK_INT >= 33
+                ? "Blanks the preview in the app switcher. Screenshots still work."
+                : "Blanks the preview in the app switcher. On this Android version it also blocks screenshots in the app."));
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(col);
+        show(new AlertDialog.Builder(this)
+                .setTitle("App lock")
+                .setView(sv)
+                .setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        int m = mode.getCheckedRadioButtonId() - 1000;
+                        int r = Lock.RELOCK_SECONDS[Math.max(0, again.getCheckedRadioButtonId() - 1000)];
+                        Lock.saveSettings(HomeActivity.this, Math.max(0, m), r, cred.isChecked(), hide.isChecked());
+                        Lock.applyHide(HomeActivity.this);
+                        boolean anyLocked = false;
+                        for (Scripts.Entry e : Scripts.load(HomeActivity.this)) anyLocked |= e.lock;
+                        String msg = m == Lock.APP ? "Pocket Script will ask for your fingerprint when it opens"
+                                : m == Lock.SELECTED ? (anyLocked ? "Scripts marked with a lock will ask for your fingerprint"
+                                        : "Now hold a script and pick \"Require fingerprint\"")
+                                : "App lock is off";
+                        Toast.makeText(HomeActivity.this, msg, Toast.LENGTH_LONG).show();
+                        render();
+                    }
+                })
+                .setNegativeButton("Cancel", null));
     }
 }

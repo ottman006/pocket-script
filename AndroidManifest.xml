@@ -1,13 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ott.pocketscript"
-    android:versionCode="7"
-    android:versionName="1.0.2">
+    android:versionCode="8"
+    android:versionName="1.1.0">
 
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="36" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- App lock: Android's own fingerprint prompt (the app never sees the fingerprint). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Reload a script by itself when the signal comes back. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- "Add to home screen" on Android 6-7 (newer Android asks the home screen directly). -->
+    <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" android:maxSdkVersion="25" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
@@ -19,10 +25,13 @@
     </queries>
 
     <application
+        android:name=".App"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false"
         android:enableOnBackInvokedCallback="true">
 
@@ -39,6 +48,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Home screen shortcuts for single scripts are explicit intents to MainActivity
+             (action com.ott.pocketscript.OPEN, extra "open" = the script's link). -->
 
         <!-- The script list (menu). Also receives links shared from other apps. -->
         <activity
