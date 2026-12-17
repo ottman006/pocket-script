@@ -10,6 +10,7 @@ public class App extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        Snapshot.removeOldLists(this);
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             public void onActivityCreated(Activity a, Bundle b) { Lock.applyHide(a); }
             public void onActivityStarted(Activity a) { Lock.onActivityStarted(a); }

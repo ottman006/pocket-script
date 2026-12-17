@@ -434,6 +434,7 @@ public class HomeActivity extends Activity {
         items.add(isStart ? "Stop opening on launch" : "Open on launch");
         items.add("Add to home screen");
         if (perScript) items.add(e.lock ? "Stop requiring fingerprint" : "Require fingerprint");
+        items.add(e.noSnapshot ? "Remember last screen" : "Don't remember last screen");
         items.add("Show QR code to share");
         items.add("Rename");
         items.add("Copy link");
@@ -454,6 +455,13 @@ public class HomeActivity extends Activity {
                             if (msg != null) Toast.makeText(HomeActivity.this, msg, Toast.LENGTH_LONG).show();
                         } else if (pick.endsWith("fingerprint")) {
                             toggleScriptLock(e);
+                        } else if (pick.endsWith("last screen")) {
+                            e.noSnapshot = !e.noSnapshot;
+                            Scripts.update(HomeActivity.this, e);
+                            if (e.noSnapshot) Snapshot.delete(HomeActivity.this, e.url);
+                            Toast.makeText(HomeActivity.this, e.noSnapshot
+                                    ? e.name + " will always start fresh"
+                                    : e.name + " will open showing where you left off", Toast.LENGTH_SHORT).show();
                         } else if (pick.startsWith("Show QR")) showQr(e);
                         else if (pick.equals("Rename")) rename(index);
                         else if (pick.equals("Copy link")) {
@@ -507,7 +515,7 @@ public class HomeActivity extends Activity {
     private void confirmRemove(final int index) {
         show(new AlertDialog.Builder(this)
                 .setTitle("Remove " + scripts.get(index).name + "?")
-                .setMessage("This only removes it from this phone, along with its saved list and icon. "
+                .setMessage("This only removes it from this phone, along with its saved screen and icon. "
                         + "The script itself isn't touched.")
                 .setPositiveButton("Remove", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {

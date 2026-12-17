@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 6-11 backups: keep scripts and settings, but not the saved offline lists. -->
+<!-- Android 6-11 backups: keep scripts and settings, but not the saved screens. -->
 <full-backup-content>
     <include domain="sharedpref" path="." />
     <include domain="file" path="icons/" />
-    <exclude domain="file" path="offline/" />
+    <exclude domain="file" path="snapshots/" />
 </full-backup-content>

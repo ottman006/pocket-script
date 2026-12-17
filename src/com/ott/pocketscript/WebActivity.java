@@ -45,7 +45,6 @@ import android.widget.Toast;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.net.URLEncoder;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -61,12 +60,11 @@ public class WebActivity extends Activity {
     private FrameLayout root, shell;
     private String key;                 // the saved script's link (startUrl may add ?unit=... etc.)
     private Lock.Gate gate;
-    private QuickList quick;
+    private Snapshot.SnapView snap;     // the saved page shown while the live one loads
     private boolean loadFailed;
-    private String handoffOpen = "", handoffSearch = "";   // guarded by bridgeLock
     private AlertDialog dialog;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private Runnable hideQuickLater, retryLater;
+    private Runnable hideSnapLater, retryLater;
     private ConnectivityManager.NetworkCallback netCallback;
     private static final Set<String> iconChecked = new HashSet<String>();
     /** The script on screen right now (for home screen shortcuts), or null. */
@@ -113,11 +111,8 @@ public class WebActivity extends Activity {
         web = new WebView(this);
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
 
-        // The saved copy of the script's list shows instantly while the live page loads.
-        if (state == null) {
-            Offline.Data d = key == null ? null : Offline.load(this, key);
-            if (d != null && !d.rows.isEmpty()) showQuick(d, QuickList.UPDATING);
-        }
+        // The page as you last saw it shows instantly while the live page loads.
+        if (state == null && remembers() && Snapshot.has(this, key)) showSnap();
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
@@ -252,9 +247,9 @@ public class WebActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 progress.setVisibility(View.GONE);
-                if (!loadFailed && quick != null && quick.state() != QuickList.OFFLINE) {
-                    // Scripts that call PocketScript.ready() close the list themselves; give them time.
-                    hideQuickAfter(Offline.usesReady(WebActivity.this, key) ? 12000 : 3000);
+                if (!loadFailed && snap != null && !snap.isOffline()) {
+                    // Scripts that call PocketScript.ready() say when they're drawn; give them time.
+                    hideSnapAfter(Snapshot.usesReady(WebActivity.this, key) ? 12000 : 3000);
                 }
             }
 
@@ -262,13 +257,12 @@ public class WebActivity extends Activity {
             @Override
             public void onReceivedError(WebView view, int code, String desc, String failingUrl) {
                 loadFailed = true;
-                cancelHideQuick();
-                Offline.Data d = Offline.load(WebActivity.this, key);
-                if (d != null && !d.rows.isEmpty()) {
-                    // No signal: the saved copy, read only, instead of an error screen.
+                cancelHideSnap();
+                if (snap != null || (remembers() && Snapshot.has(WebActivity.this, key))) {
+                    // No signal: the saved page, look only, instead of an error screen.
                     errorView.setVisibility(View.GONE);
-                    if (quick == null) showQuick(d, QuickList.OFFLINE);
-                    else quick.setState(QuickList.OFFLINE, null);
+                    if (snap == null) showSnap();
+                    snap.setOffline();
                 } else {
                     errorView.setVisibility(View.VISIBLE);
                 }
@@ -383,106 +377,83 @@ public class WebActivity extends Activity {
             }
         }
 
-        /** Keeps a copy of the page's list on the phone for the instant list and offline lookups.
-         *  JSON: {"title":"Units","columns":["Unit","Location"],"rows":[["4521","Row C"]],"open":"unit"} */
-        @JavascriptInterface
-        public boolean saveOffline(String json) {
-            if (!isScriptPage(topUrl) || key == null) return false;
-            return Offline.save(WebActivity.this, key, json);
-        }
-
+        /** Deletes this script's saved page (e.g. when someone signs out of the script). */
         @JavascriptInterface
         public void clearOffline() {
             if (!isScriptPage(topUrl) || key == null) return;
-            Offline.clear(WebActivity.this, key);
+            Snapshot.delete(WebActivity.this, key);
         }
 
-        /** The page has drawn its live data: close the instant list now. */
+        /** The page has drawn its live data: take the saved page down now. */
         @JavascriptInterface
         public void ready() {
             if (!isScriptPage(topUrl) || key == null) return;
-            Offline.markUsesReady(WebActivity.this, key);
-            runOnUiThread(new Runnable() { public void run() { hideQuick(); } });
+            Snapshot.markUsesReady(WebActivity.this, key);
+            runOnUiThread(new Runnable() { public void run() { hideSnap(); } });
         }
 
-        /** What the person did in the instant list before the page was ready, once:
-         *  "" or {"search":"452"} or {"open":"4521","search":"452"}. */
+        // Kept from 1.1.0 test builds so pages that call them don't break. They do nothing now.
         @JavascriptInterface
-        public String handoff() {
-            synchronized (bridgeLock) {
-                try {
-                    JSONObject o = new JSONObject();
-                    if (!handoffOpen.isEmpty()) o.put("open", handoffOpen);
-                    if (!handoffSearch.isEmpty()) o.put("search", handoffSearch);
-                    handoffOpen = "";
-                    handoffSearch = "";
-                    return o.length() == 0 ? "" : o.toString();
-                } catch (Exception e) {
-                    return "";
-                }
-            }
-        }
+        public boolean saveOffline(String json) { return false; }
+
+        @JavascriptInterface
+        public String handoff() { return ""; }
     }
 
-    // ---------- Instant list ----------
+    // ---------- Remember last screen ----------
 
-    private void showQuick(Offline.Data d, int state) {
-        quick = new QuickList(this, d, new QuickList.Listener() {
-            public void onRowTap(String[] row, String search) { quickRowTapped(row, search); }
-            public void onSearch(String search) { synchronized (bridgeLock) { handoffSearch = search; } }
-            public void onRetry() { reload(); }
+    private boolean remembers() {
+        if (key == null) return false;
+        Scripts.Entry e = Scripts.find(this, key);
+        return e != null && !e.noSnapshot;
+    }
+
+    private void showSnap() {
+        snap = new Snapshot.SnapView(this, Snapshot.file(this, key), new Runnable() {
+            public void run() { reload(); }
         });
-        quick.setState(state, null);
-        root.addView(quick, 1, new FrameLayout.LayoutParams(-1, -1));   // above the page, below the progress bar
+        int at = Math.min(1, root.getChildCount());
+        root.addView(snap, at, new FrameLayout.LayoutParams(-1, -1));   // above the page, below the progress bar
     }
 
-    private void quickRowTapped(String[] row, String search) {
-        Offline.Data d = quick.data();
-        String first = row.length > 0 ? row[0] : "";
-        if (quick.state() != QuickList.OFFLINE && d.open != null && !first.isEmpty()) {
-            // Open that row in the live page: load the script with ?unit=4521 (or whatever the page asked for).
-            synchronized (bridgeLock) { handoffOpen = first; handoffSearch = search; }
-            quick.setState(QuickList.OPENING, first);
-            try {
-                String u = key + (key.contains("?") ? "&" : "?") + d.open + "=" + URLEncoder.encode(first, "UTF-8");
-                cancelHideQuick();
-                web.loadUrl(u);
-            } catch (Exception ignored) { }
-            return;
-        }
-        // Otherwise show everything saved for that row.
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < row.length; i++) {
-            String h = i < d.columns.length && !d.columns[i].isEmpty() ? d.columns[i] : "";
-            if (row[i].isEmpty()) continue;
-            if (sb.length() > 0) sb.append("\n\n");
-            if (!h.isEmpty()) sb.append(h).append(": ");
-            sb.append(row[i]);
-        }
-        if (dialog != null) dialog.dismiss();
-        dialog = new AlertDialog.Builder(this).setTitle(first).setMessage(sb.toString())
-                .setPositiveButton("OK", null).show();
+    private void hideSnapAfter(long ms) {
+        cancelHideSnap();
+        hideSnapLater = new Runnable() { public void run() { hideSnap(); } };
+        handler.postDelayed(hideSnapLater, ms);
     }
 
-    private void hideQuickAfter(long ms) {
-        cancelHideQuick();
-        hideQuickLater = new Runnable() { public void run() { hideQuick(); } };
-        handler.postDelayed(hideQuickLater, ms);
+    private void cancelHideSnap() {
+        if (hideSnapLater != null) handler.removeCallbacks(hideSnapLater);
+        hideSnapLater = null;
     }
 
-    private void cancelHideQuick() {
-        if (hideQuickLater != null) handler.removeCallbacks(hideQuickLater);
-        hideQuickLater = null;
-    }
-
-    private void hideQuick() {
-        cancelHideQuick();
-        if (quick == null || loadFailed) return;
-        final QuickList q = quick;
-        quick = null;
-        q.animate().alpha(0f).setDuration(180).withEndAction(new Runnable() {
-            public void run() { root.removeView(q); }
+    private void hideSnap() {
+        cancelHideSnap();
+        if (snap == null || loadFailed) return;
+        final Snapshot.SnapView v = snap;
+        snap = null;
+        v.animate().alpha(0f).setDuration(200).withEndAction(new Runnable() {
+            public void run() { root.removeView(v); v.destroy(); }
         }).start();
+    }
+
+    /** Saves the page as it looks right now, if it's the live page and it loaded fine. */
+    private void saveSnap() {
+        if (!remembers() || snap != null || loadFailed || errorView.getVisibility() == View.VISIBLE) return;
+        if (web.getProgress() < 100 || !isScriptPage(web.getUrl())) return;
+        final File tmp = Snapshot.tempFile(this, key);
+        final File dest = Snapshot.file(this, key);
+        try {
+            web.saveWebArchive(tmp.getPath(), false, new ValueCallback<String>() {
+                public void onReceiveValue(String path) {
+                    if (path == null || !tmp.exists() || tmp.length() == 0 || tmp.length() > Snapshot.MAX_BYTES) {
+                        tmp.delete();
+                        return;
+                    }
+                    if (!tmp.renameTo(dest)) { dest.delete(); tmp.renameTo(dest); }
+                }
+            });
+        } catch (Exception ignored) { }
     }
 
     // ---------- Coming back online ----------
@@ -657,7 +628,7 @@ public class WebActivity extends Activity {
 
     private void reload() {
         errorView.setVisibility(View.GONE);
-        if (quick != null) quick.setState(QuickList.UPDATING, null);
+        if (snap != null) snap.setUpdating();
         loadFailed = false;
         web.reload();
     }
@@ -741,7 +712,7 @@ public class WebActivity extends Activity {
     }
 
     private void goBackOrClose() {
-        if (gate.showing() || quick != null) { finish(); return; }
+        if (gate.showing() || snap != null) { finish(); return; }
         if (errorView.getVisibility() != View.VISIBLE && web.canGoBack()) web.goBack();
         else finish();
     }
@@ -761,6 +732,7 @@ public class WebActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        saveSnap();
         web.onPause();
         CookieManager.getInstance().flush();
     }
@@ -784,8 +756,9 @@ public class WebActivity extends Activity {
     protected void onDestroy() {
         if (key != null && key.equals(showing)) showing = null;
         finishFileChooser(null);
-        cancelHideQuick();
+        cancelHideSnap();
         stopWatching();
+        if (snap != null) snap.destroy();
         if (dialog != null) dialog.dismiss();
         web.destroy();
         super.onDestroy();

@@ -19,7 +19,7 @@ Get the latest APK from **[Releases](https://github.com/ottman006/pocket-script/
 - **Names itself** from the script's title (and icon) when you add a link
 - **App lock** with your fingerprint, for the whole app or just the scripts you pick
 - **Home screen icons** for single scripts, and your recent scripts when you hold the app icon
-- **Instant list:** scripts that support it show their list the moment you open them, even with no signal
+- **Opens instantly:** shows the script just as you left it while it loads, even with no signal
 
 Works on Android 6 and newer, including GrapheneOS.
 
