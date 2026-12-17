@@ -4,11 +4,9 @@
     <cloud-backup>
         <include domain="sharedpref" path="." />
         <include domain="file" path="icons/" />
-        <exclude domain="file" path="snapshots/" />
     </cloud-backup>
     <device-transfer>
         <include domain="sharedpref" path="." />
         <include domain="file" path="icons/" />
-        <exclude domain="file" path="snapshots/" />
     </device-transfer>
 </data-extraction-rules>

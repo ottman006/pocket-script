@@ -21,7 +21,6 @@ final class Scripts {
         String url;
         boolean lock;      // "Require fingerprint" (used when the lock is set to selected scripts)
         boolean autoName;  // name was made up ("Script 2"); replace it with the page title when we learn it
-        boolean noSnapshot; // "Remember last screen" turned off for this script
         long used;         // last time it was opened, for the long-press shortcuts on the app icon
         Entry(String name, String url) { this.name = name; this.url = url; }
     }
@@ -61,7 +60,6 @@ final class Scripts {
                 Entry e = new Entry(o.optString("name", "Script"), o.getString("url"));
                 e.lock = o.optBoolean("lock", false);
                 e.autoName = o.optBoolean("autoName", false);
-                e.noSnapshot = o.optBoolean("noSnapshot", false);
                 e.used = o.optLong("used", 0);
                 out.add(e);
             }
@@ -78,7 +76,6 @@ final class Scripts {
                 o.put("url", e.url);
                 if (e.lock) o.put("lock", true);
                 if (e.autoName) o.put("autoName", true);
-                if (e.noSnapshot) o.put("noSnapshot", true);
                 if (e.used > 0) o.put("used", e.used);
                 a.put(o);
             }
@@ -149,8 +146,6 @@ final class Scripts {
     /** Removes everything kept on the phone for a script that was removed. */
     static void deleteFiles(Context c, String url) {
         iconFile(c, url).delete();
-        Snapshot.delete(c, url);
-        Snapshot.forget(c, url);
     }
 
     private Scripts() { }

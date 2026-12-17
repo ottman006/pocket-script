@@ -60,11 +60,10 @@ public class WebActivity extends Activity {
     private FrameLayout root, shell;
     private String key;                 // the saved script's link (startUrl may add ?unit=... etc.)
     private Lock.Gate gate;
-    private Snapshot.SnapView snap;     // the saved page shown while the live one loads
     private boolean loadFailed;
     private AlertDialog dialog;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private Runnable hideSnapLater, retryLater;
+    private Runnable retryLater;
     private ConnectivityManager.NetworkCallback netCallback;
     private static final Set<String> iconChecked = new HashSet<String>();
     /** The script on screen right now (for home screen shortcuts), or null. */
@@ -111,8 +110,6 @@ public class WebActivity extends Activity {
         web = new WebView(this);
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
 
-        // The page as you last saw it shows instantly while the live page loads.
-        if (state == null && remembers() && Snapshot.has(this, key)) showSnap();
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
@@ -247,26 +244,14 @@ public class WebActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 progress.setVisibility(View.GONE);
-                if (!loadFailed && snap != null && !snap.isOffline()) {
-                    // Scripts that call PocketScript.ready() say when they're drawn; give them time.
-                    hideSnapAfter(Snapshot.usesReady(WebActivity.this, key) ? 12000 : 3000);
-                }
             }
 
             @SuppressWarnings("deprecation")
             @Override
             public void onReceivedError(WebView view, int code, String desc, String failingUrl) {
                 loadFailed = true;
-                cancelHideSnap();
-                if (snap != null || (remembers() && Snapshot.has(WebActivity.this, key))) {
-                    // No signal: the saved page, look only, instead of an error screen.
-                    errorView.setVisibility(View.GONE);
-                    if (snap == null) showSnap();
-                    snap.setOffline();
-                } else {
-                    errorView.setVisibility(View.VISIBLE);
-                }
-                watchForSignal();
+                errorView.setVisibility(View.VISIBLE);
+                watchForSignal();   // reload by itself when the signal comes back
             }
         });
 
@@ -377,83 +362,18 @@ public class WebActivity extends Activity {
             }
         }
 
-        /** Deletes this script's saved page (e.g. when someone signs out of the script). */
+        // Placeholders from 1.1.0 so pages that call them don't break. They do nothing.
         @JavascriptInterface
-        public void clearOffline() {
-            if (!isScriptPage(topUrl) || key == null) return;
-            Snapshot.delete(WebActivity.this, key);
-        }
+        public void ready() { }
 
-        /** The page has drawn its live data: take the saved page down now. */
         @JavascriptInterface
-        public void ready() {
-            if (!isScriptPage(topUrl) || key == null) return;
-            Snapshot.markUsesReady(WebActivity.this, key);
-            runOnUiThread(new Runnable() { public void run() { hideSnap(); } });
-        }
+        public void clearOffline() { }
 
-        // Kept from 1.1.0 test builds so pages that call them don't break. They do nothing now.
         @JavascriptInterface
         public boolean saveOffline(String json) { return false; }
 
         @JavascriptInterface
         public String handoff() { return ""; }
-    }
-
-    // ---------- Remember last screen ----------
-
-    private boolean remembers() {
-        if (key == null) return false;
-        Scripts.Entry e = Scripts.find(this, key);
-        return e != null && !e.noSnapshot;
-    }
-
-    private void showSnap() {
-        snap = new Snapshot.SnapView(this, Snapshot.file(this, key), new Runnable() {
-            public void run() { reload(); }
-        });
-        int at = Math.min(1, root.getChildCount());
-        root.addView(snap, at, new FrameLayout.LayoutParams(-1, -1));   // above the page, below the progress bar
-    }
-
-    private void hideSnapAfter(long ms) {
-        cancelHideSnap();
-        hideSnapLater = new Runnable() { public void run() { hideSnap(); } };
-        handler.postDelayed(hideSnapLater, ms);
-    }
-
-    private void cancelHideSnap() {
-        if (hideSnapLater != null) handler.removeCallbacks(hideSnapLater);
-        hideSnapLater = null;
-    }
-
-    private void hideSnap() {
-        cancelHideSnap();
-        if (snap == null || loadFailed) return;
-        final Snapshot.SnapView v = snap;
-        snap = null;
-        v.animate().alpha(0f).setDuration(200).withEndAction(new Runnable() {
-            public void run() { root.removeView(v); v.destroy(); }
-        }).start();
-    }
-
-    /** Saves the page as it looks right now, if it's the live page and it loaded fine. */
-    private void saveSnap() {
-        if (!remembers() || snap != null || loadFailed || errorView.getVisibility() == View.VISIBLE) return;
-        if (web.getProgress() < 100 || !isScriptPage(web.getUrl())) return;
-        final File tmp = Snapshot.tempFile(this, key);
-        final File dest = Snapshot.file(this, key);
-        try {
-            web.saveWebArchive(tmp.getPath(), false, new ValueCallback<String>() {
-                public void onReceiveValue(String path) {
-                    if (path == null || !tmp.exists() || tmp.length() == 0 || tmp.length() > Snapshot.MAX_BYTES) {
-                        tmp.delete();
-                        return;
-                    }
-                    if (!tmp.renameTo(dest)) { dest.delete(); tmp.renameTo(dest); }
-                }
-            });
-        } catch (Exception ignored) { }
     }
 
     // ---------- Coming back online ----------
@@ -628,7 +548,6 @@ public class WebActivity extends Activity {
 
     private void reload() {
         errorView.setVisibility(View.GONE);
-        if (snap != null) snap.setUpdating();
         loadFailed = false;
         web.reload();
     }
@@ -712,7 +631,7 @@ public class WebActivity extends Activity {
     }
 
     private void goBackOrClose() {
-        if (gate.showing() || snap != null) { finish(); return; }
+        if (gate.showing()) { finish(); return; }
         if (errorView.getVisibility() != View.VISIBLE && web.canGoBack()) web.goBack();
         else finish();
     }
@@ -732,7 +651,6 @@ public class WebActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        saveSnap();
         web.onPause();
         CookieManager.getInstance().flush();
     }
@@ -756,9 +674,7 @@ public class WebActivity extends Activity {
     protected void onDestroy() {
         if (key != null && key.equals(showing)) showing = null;
         finishFileChooser(null);
-        cancelHideSnap();
         stopWatching();
-        if (snap != null) snap.destroy();
         if (dialog != null) dialog.dismiss();
         web.destroy();
         super.onDestroy();

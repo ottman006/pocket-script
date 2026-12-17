@@ -3,14 +3,14 @@
 For developers and script authors. The plain-language overview is in the main README.
 
 Android app that turns Google Apps Script web app links (`/exec`) into a full-screen phone app.
-Package `com.ott.pocketscript`, versionCode 9 (1.1.1), minSdk 23 (Android 6), targetSdk 36 (Android 16).
+Package `com.ott.pocketscript`, versionCode 10 (1.1.1), minSdk 23 (Android 6), targetSdk 36 (Android 16).
 No Google Play Services, Firebase, ML Kit or AndroidX: plain Android framework plus open-source ZXing.
 
 ## Layout
 - `AndroidManifest.xml`: launcher trampoline, menu, scanner, script screen, capture provider;
   INTERNET, CAMERA, USE_BIOMETRIC, ACCESS_NETWORK_STATE, INSTALL_SHORTCUT (Android 6-7 only) permissions;
-  share (SEND text/plain) intent; IMAGE_CAPTURE package query; backup rules (`res/xml/`) that leave the
-  saved screens (`files/snapshots/`) out of phone backups and transfers.
+  share (SEND text/plain) intent; IMAGE_CAPTURE package query; backup rules (`res/xml/`): scripts,
+  settings and icons only.
 - `src/com/ott/pocketscript/`
   - `MainActivity.java`: the launcher icon only. Invisible (Theme.NoDisplay, own task, no history,
     excluded from recents). On every icon tap it looks at the app's task: none -> menu + starred script;
@@ -28,11 +28,11 @@ No Google Play Services, Firebase, ML Kit or AndroidX: plain Android framework p
   - `CaptureProvider.java`: minimal non-exported ContentProvider (stand-in for AndroidX FileProvider)
     serving `cache/capture/photo-<time>.jpg` to the camera app (write) and the WebView (upload).
   - `TagReader.java`: tag digit reader (port of tagread.js) + NV21 frame -> upright RGB.
-  - `Scripts.java`: saved scripts (SharedPreferences JSON: name, url, lock, autoName, noSnapshot, used), startup script,
+  - `Scripts.java`: saved scripts (SharedPreferences JSON: name, url, lock, autoName, used), startup script,
     `/exec` link validation, per-script file names (`key` = first 10 bytes of SHA-1 of the link).
   - `EdgeToEdge.java`: edge-to-edge on all versions; navy behind status bar, pads for bars, cutouts, keyboard.
   - `App.java`: Application; activity lifecycle callbacks feed the lock (foreground/background) and
-    apply "hide in recent apps".
+    apply "hide in recent apps". Deletes files left by the removed 1.1.0/1.1.1 test features.
   - `Lock.java`: app lock. Settings (SharedPreferences `security`): mode Off / Whole app / Selected scripts,
     relock after 0/60/300/900 s in the background, allow PIN backup (choosable on Android 10+ with a
     fingerprint enrolled; always on otherwise), hide in recents (Android 13+: setRecentsScreenshotEnabled,
@@ -52,7 +52,6 @@ No Google Play Services, Firebase, ML Kit or AndroidX: plain Android framework p
     and dynamic shortcuts (4 most recently opened, 25+). All open MainActivity with action
     `com.ott.pocketscript.OPEN` and extra `open` = script link, so the lock applies. Renames/icons update
     pinned shortcuts; removed scripts disable theirs. Icon: the script's icon on white, or a colored letter tile.
-  - `Snapshot.java`: "Remember last screen" (see below).
 - `res/`: strings, themes/colors, launcher icons, `raw/tagnet.bin` (tag reader weights). `make_icon.py` redraws the icons (Pillow).
 - `third_party/tagreader/`: original tagread.js, model.json and the Python training scripts (reference).
 - `tools/make_tagnet.py`: model.json -> res/raw/tagnet.bin.
@@ -100,20 +99,12 @@ script.google.com / *.googleusercontent.com. Only these methods exist:
 - `poll()` -> "" until done, then one JSON string (reading clears it):
   `{"kind":"qr","text":"..."}`, `{"kind":"tag","text":"3214"}`, `{"cancel":true}`, or
   `{"cancel":true,"manual":true}` ("Type it instead").
-- `ready()` (1.1.0+): the page has drawn its live data; the saved screen is taken down right away.
-  Scripts that have called it get up to 12 s after the page loads before the saved screen goes by itself;
-  others get 3 s.
-- `clearOffline()` (1.1.0+): deletes this script's saved screen (e.g. on sign-out).
-- `saveOffline()` and `handoff()` exist only so pages written for a 1.1.0 test build don't break; they do nothing.
+- `ready()`, `clearOffline()`, `saveOffline()`, `handoff()`: placeholders left from test builds so pages
+  that call them don't break. They do nothing.
 
-## Remember last screen
-When a script screen is left (onPause) and the live page loaded fine, `WebView.saveWebArchive` saves it as
-MHTML to `files/snapshots/<key>.mht` (private, excluded from backups, max 25 MB, deleted with the script).
-Next time the script opens, a second WebView shows that file instantly (JavaScript off, network loads blocked,
-navigation blocked: look and scroll only) with an "Updating…" pill, while the live page loads underneath; it
-fades out on `ready()` or the timeouts above. If the live page can't load, it stays up with
-"Offline · saved 2:15 PM · Tap to retry", and the page reloads by itself when the network comes back
-(registerDefaultNetworkCallback on 24+, every 15 s on 23). Per script: hold it -> "Don't remember last screen".
+## No signal
+The error screen ("Can't reach the script") reloads the script by itself when the network comes back
+(registerDefaultNetworkCallback on 24+, every 15 s on 23).
 
 ## Tag reader (scan mode "tag")
 `TagReader.java` is a line-for-line port of `third_party/tagreader/tagread.js` (pure Java, no OpenCV):
